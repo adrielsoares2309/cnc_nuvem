@@ -1,0 +1,36 @@
+# Docker Compose para empacotamento do Sistema CNC em Nuvem
+# Conecta-se ao PostgreSQL (5432) e Mosquitto (1883) em execucao no servidor Ubuntu
+# via host.docker.internal (sem conflitar com servicos ja ativos na porta 8000).
+
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: cnc-cloud-backend
+    restart: unless-stopped
+    env_file:
+      - ./backend/.env
+    environment:
+      APP_HOST: "0.0.0.0"
+      APP_PORT: "8001"
+      DATABASE_URL: "postgresql+psycopg://cnc_user:cnc_user@host.docker.internal:5432/cnc_cloud"
+      MQTT_HOST: "host.docker.internal"
+      MQTT_PORT: "1883"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "8001:8001"
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: cnc-cloud-frontend
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "5173:80"
+    depends_on:
+      - backend

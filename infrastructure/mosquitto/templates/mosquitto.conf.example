@@ -1,0 +1,14 @@
+# Exemplo de configuracao segura do Mosquitto com autenticacao e ACL
+# (docs_backend.pdf secao 11.3)
+# Nao sobrescreva /etc/mosquitto/conf.d/esp32.conf sem atualizar tambem
+# as credenciais no firmware/secrets.h e no backend/.env.
+
+listener 1883 0.0.0.0
+allow_anonymous false
+password_file /mosquitto/config/passwd
+acl_file /mosquitto/config/acl
+
+persistence true
+persistence_location /mosquitto/data/
+log_dest file /mosquitto/log/mosquitto.log
+log_dest stdout

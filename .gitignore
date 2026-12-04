@@ -1,0 +1,32 @@
+# Environment files
+.env
+*.env
+!.env.example
+
+# Firmware secrets & PlatformIO build artifacts
+firmware/secrets.h
+firmware/.pio/
+.pio/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+# Mosquitto runtime data/logs
+infrastructure/mosquitto/data/*.db
+infrastructure/mosquitto/log/*.log
+
+# OS / IDE
+.DS_Store
+.vscode/
+.idea/

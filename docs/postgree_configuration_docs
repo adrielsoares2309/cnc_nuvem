@@ -1,0 +1,167 @@
+# Documentação – Configuração do PostgreSQL
+
+## Projeto CNC em Nuvem
+
+### 1. Ambiente
+
+O servidor Ubuntu possui o PostgreSQL instalado e configurado para execução como serviço do sistema operacional.
+
+| Propriedade         | Configuração                  |
+| ------------------- | ----------------------------- |
+| Sistema operacional | Ubuntu Server 26.04           |
+| SGBD                | PostgreSQL                    |
+| Versão              | 18.6                          |
+| Porta padrão        | 5432                          |
+| Serviço             | postgresql                    |
+| Cluster             | 18/main                       |
+| Status do cluster   | Online                        |
+| Diretório dos dados | `/var/lib/postgresql/18/main` |
+
+### 2. Verificação da instalação
+
+Foi verificado que o PostgreSQL já estava instalado no servidor.
+
+Comando utilizado:
+
+```bash
+psql --version
+```
+
+Resultado:
+
+```text
+psql (PostgreSQL) 18.6
+```
+
+Também foi verificado o estado do serviço:
+
+```bash
+sudo systemctl status postgresql --no-pager
+```
+
+Para verificar os clusters:
+
+```bash
+pg_lsclusters
+```
+
+Resultado:
+
+```text
+Ver Cluster Port Status Owner
+18  main    5432 online postgres
+```
+
+### 3. Banco de dados
+
+Foi planejada a criação de um banco de dados exclusivo para o projeto CNC em Nuvem, separado do banco utilizado pelo projeto ESP32.
+
+| Propriedade  | Valor       |
+| ------------ | ----------- |
+| Nome         | `cnc_cloud` |
+| Proprietário | `cnc_user`  |
+| Encoding     | UTF8        |
+| Porta        | 5432        |
+
+Comando de criação:
+
+```sql
+CREATE DATABASE cnc_cloud
+OWNER cnc_user
+ENCODING 'UTF8';
+```
+
+### 4. Usuário do banco
+
+Foi planejada a criação de um usuário específico para a aplicação, evitando utilizar o administrador `postgres` nas conexões do backend.
+
+| Propriedade        | Valor       |
+| ------------------ | ----------- |
+| Usuário            | `cnc_user`  |
+| Permissão de login | Habilitada  |
+| Banco associado    | `cnc_cloud` |
+
+Comando de criação:
+
+```sql
+CREATE USER cnc_user
+WITH LOGIN PASSWORD 'cnc_user';
+```
+
+A senha deve ser armazenada de forma segura e não deve ser publicada no repositório Git.
+
+### 5. Bancos existentes no servidor
+
+Durante a verificação inicial, foram identificados:
+
+| Banco       | Proprietário | Finalidade           |
+| ----------- | ------------ | -------------------- |
+| `esp32`     | postgres     | Projeto ESP32        |
+| `postgres`  | postgres     | Banco administrativo |
+| `template0` | postgres     | Template interno     |
+
+O banco `cnc_cloud` foi definido para manter os dados do CNC separados dos demais projetos.
+
+### 6. Comandos úteis
+
+**Acessar PostgreSQL como administrador:**
+
+```bash
+sudo -u postgres psql
+```
+
+**Conectar diretamente ao banco CNC:**
+
+```bash
+psql -h localhost -U cnc_user -d cnc_cloud -W
+```
+
+**Listar bancos:**
+
+```sql
+\l
+```
+
+**Listar usuários:**
+
+```sql
+\du
+```
+
+**Listar tabelas do banco atual:**
+
+```sql
+\dt
+```
+
+**Verificar conexão atual:**
+
+```sql
+SELECT current_database(), current_user;
+```
+
+**Sair do PostgreSQL:**
+
+```sql
+\q
+```
+
+### 7. Próximas etapas
+
+- [ ] Confirmar a criação do usuário `cnc_user`.
+- [ ] Confirmar a criação do banco `cnc_cloud`.
+- [ ] Testar a conexão utilizando o novo usuário.
+- [ ] Importar a query SQL existente para criação das tabelas.
+- [ ] Validar relacionamentos e integridade dos dados.
+- [ ] Configurar a conexão do backend Python/FastAPI.
+- [ ] Testar operações de leitura e escrita pela API.
+
+### 8. Arquitetura prevista
+
+O PostgreSQL será utilizado como banco de dados central do projeto CNC em Nuvem. O backend Python/FastAPI será responsável por acessar e manipular os dados, disponibilizando as informações ao frontend.
+
+A comunicação com os dispositivos ESP32 ocorrerá por meio do broker MQTT, mantendo a comunicação dos dispositivos separada do acesso direto ao banco de dados.
+
+---
+
+**Observação:** esta documentação registra a instalação e as verificações realizadas, além das configurações planejadas. A criação efetiva do usuário e do banco deve ser confirmada antes de considerar essas etapas concluídas.

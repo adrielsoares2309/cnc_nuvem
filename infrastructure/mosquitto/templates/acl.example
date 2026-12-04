@@ -1,0 +1,32 @@
+# ACL de referencia para o Sistema CNC em Nuvem (docs_backend.pdf secao 6.2 e 11.3)
+
+user backend-cnc
+topic read producao/dispositivos/+/eventos
+topic read producao/dispositivos/+/metricas
+topic read producao/dispositivos/+/config/ack
+topic read producao/dispositivos/+/status
+topic read producao/dispositivos/+/availability
+topic read senai/adriel/rfid
+topic write producao/dispositivos/+/config/set
+topic write producao/dispositivos/+/comandos
+topic write producao/dispositivos/+/eventos/ack
+
+user esp32-rfid-01
+topic write producao/dispositivos/rfid-01/eventos
+topic write producao/dispositivos/rfid-01/status
+topic write producao/dispositivos/rfid-01/availability
+topic write producao/dispositivos/rfid-01/config/ack
+topic read producao/dispositivos/rfid-01/config/set
+topic read producao/dispositivos/rfid-01/comandos
+
+user esp32-motor-01
+topic read producao/dispositivos/motor-01/config/set
+topic read producao/dispositivos/motor-01/comandos
+topic write producao/dispositivos/motor-01/config/ack
+topic write producao/dispositivos/motor-01/status
+topic write producao/dispositivos/motor-01/availability
+
+user esp32-producao-01
+topic write producao/dispositivos/producao-01/metricas
+topic write producao/dispositivos/producao-01/status
+topic write producao/dispositivos/producao-01/availability

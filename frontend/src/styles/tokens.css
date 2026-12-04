@@ -1,0 +1,36 @@
+/* Tokens de tema centralizados — docs_front.pdf secao 2.2 */
+:root {
+  --color-primary: #0F7180;
+  --color-primary-dark: #0B5D69;
+  --color-primary-tint: #E8F3F5;
+
+  --color-bg: #F2F4F5;
+  --color-surface: #FFFFFF;
+  --color-surface-alt: #F7F9FA;
+  --color-border: #C9D1D5;
+  --color-border-light: #DFE5E8;
+
+  --color-text: #263238;
+  --color-text-secondary: #607078;
+  --color-text-inverse: #FFFFFF;
+
+  --color-success: #2E7D32;
+  --color-success-bg: #EBF5EC;
+  --color-warning: #B7791F;
+  --color-warning-bg: #FDF6E7;
+  --color-error: #C62828;
+  --color-error-bg: #FDECEC;
+
+  --font-sans: "Inter", "Segoe UI", Roboto, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "JetBrains Mono", "Consolas", "Liberation Mono", monospace;
+
+  --radius-sm: 2px;
+  --radius-md: 4px;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+}
