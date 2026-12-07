@@ -113,6 +113,16 @@ projeto-esp/
 
 ## 4. Como Executar Cada Aplicação
 
+### Inicialização rápida (toda a aplicação)
+
+Na raiz do projeto, execute:
+
+```bash
+./start.sh
+```
+
+O script verifica PostgreSQL (`5432`) e Mosquitto (`1883`), aplica migrações Alembic, sobe o backend (`cnc-cloud-backend` na porta `8001`) e o frontend ERP (`cnc-cloud-frontend` na porta `5173`), valida `/api/v1/health` e exibe os links de acesso. Use `./start.sh --rebuild` para reconstruir backend e frontend, ou `./stop.sh` para encerrar os contêineres.
+
 ### 4.1. Banco de Dados (PostgreSQL 18) e Migrações Alembic
 
 Confirme que o banco `cnc_cloud` e o usuário `cnc_user` estão acessíveis e aplique as migrações:
