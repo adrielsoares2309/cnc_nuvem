@@ -8,11 +8,14 @@ from app.schemas.motor import (
     ComandoDispositivoOut,
     MotorConfigStateOut,
     MotorConfigUpdateRequest,
+    MotorStopRequest,
 )
 from app.services.motor_service import (
+    _serialize_command,
     get_command_by_id,
     get_motor_config_state,
     list_commands,
+    stop_motor_and_enqueue,
     update_motor_config_and_enqueue,
 )
 from app.workers.background import flush_pending_outbox_once
@@ -41,6 +44,18 @@ def put_motor_config(
     flush_pending_outbox_once(db)
     db.refresh(cmd)
     return get_motor_config_state(db, op_id=op.id, device_id=cmd.device_id)
+
+
+@router.post("/stop", response_model=ComandoDispositivoOut)
+def post_motor_stop(
+    payload: MotorStopRequest,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(require_roles("GESTOR", "ADMIN")),
+) -> ComandoDispositivoOut:
+    cmd = stop_motor_and_enqueue(db, payload, user_id=current_user.id)
+    flush_pending_outbox_once(db)
+    db.refresh(cmd)
+    return _serialize_command(cmd)
 
 
 @router.get("/commands", response_model=list[ComandoDispositivoOut])

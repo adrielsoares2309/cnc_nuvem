@@ -14,6 +14,9 @@ constexpr uint8_t STEP_SEQUENCE[4][4] = {
     {1, 0, 0, 1},
 };
 
+constexpr unsigned long MIN_STEP_INTERVAL_US = 2000UL;   // ~500 passos/s max seguro para 28BYJ-48
+constexpr unsigned long MAX_STEP_INTERVAL_US = 1000000UL; // 1 passo/s min
+
 void safeCopy(char* dst, size_t dstSize, const char* src) {
   if (dst == nullptr || dstSize == 0) {
     return;
@@ -26,15 +29,33 @@ void safeCopy(char* dst, size_t dstSize, const char* src) {
   dst[dstSize - 1U] = '\0';
 }
 
+unsigned long computeStepIntervalUs(float speed) {
+  if (speed <= 0.0f) {
+    return 0UL;
+  }
+  const float rawUs = 1000000.0f / speed;
+  if (rawUs < static_cast<float>(MIN_STEP_INTERVAL_US)) {
+    return MIN_STEP_INTERVAL_US;
+  }
+  if (rawUs > static_cast<float>(MAX_STEP_INTERVAL_US)) {
+    return MAX_STEP_INTERVAL_US;
+  }
+  return static_cast<unsigned long>(rawUs);
+}
+
 } // namespace
 
 MotorController::MotorController()
     : config_{},
       physicalEnabled_(MOTOR_PHYSICAL_ENABLED != 0),
+      running_(false),
+      continuousMode_(false),
+      directionSign_(1),
       currentStepIndex_(0),
       remainingSteps_(0),
       lastStepMicros_(0),
-      stepIntervalMicros_(4000UL) {
+      stepIntervalMicros_(4000UL),
+      lastStopCommandId_{} {
   config_.configured = false;
   config_.opId = 0;
   config_.configVersion = 0;
@@ -73,10 +94,23 @@ void MotorController::deenergizeCoils() {
   digitalWrite(MOTOR_IN4_PIN, LOW);
 }
 
-void MotorController::onCommunicationLost() {
-  // Comportamento seguro em perda de comunicacao: interrompe passos pendentes e desenergiza bobinas
+void MotorController::stop(const char* reason) {
+  running_ = false;
+  continuousMode_ = false;
   remainingSteps_ = 0;
   deenergizeCoils();
+
+  Serial.print("[MOTOR] Motor parado e bobinas desenergizadas");
+  if (reason != nullptr && std::strlen(reason) > 0) {
+    Serial.print(" (motivo: ");
+    Serial.print(reason);
+    Serial.print(")");
+  }
+  Serial.println(".");
+}
+
+void MotorController::onCommunicationLost() {
+  stop("perda de comunicacao");
 }
 
 void MotorController::applyPhase(uint8_t stepIndex) {
@@ -88,7 +122,12 @@ void MotorController::applyPhase(uint8_t stepIndex) {
 }
 
 void MotorController::loop() {
-  if (!physicalEnabled_ || remainingSteps_ == 0) {
+  if (!physicalEnabled_ || !running_) {
+    return;
+  }
+  if (!continuousMode_ && remainingSteps_ == 0) {
+    running_ = false;
+    deenergizeCoils();
     return;
   }
 
@@ -98,18 +137,22 @@ void MotorController::loop() {
   }
   lastStepMicros_ = nowUs;
 
-  if (remainingSteps_ > 0) {
+  if (directionSign_ >= 0) {
     currentStepIndex_ = (currentStepIndex_ + 1U) & 0x03U;
-    remainingSteps_--;
   } else {
     currentStepIndex_ = (currentStepIndex_ + 3U) & 0x03U;
-    remainingSteps_++;
   }
 
   applyPhase(currentStepIndex_);
 
-  if (remainingSteps_ == 0) {
-    deenergizeCoils();
+  if (!continuousMode_) {
+    if (remainingSteps_ > 0) {
+      remainingSteps_--;
+    }
+    if (remainingSteps_ == 0) {
+      running_ = false;
+      deenergizeCoils();
+    }
   }
 }
 
@@ -190,7 +233,7 @@ MotorAckResult MotorController::applyConfigJson(
     return result;
   }
 
-  // Persiste configuracao validada em memoria (sem acionar movimento fisico nao autorizado)
+  // Persiste configuracao validada
   config_.configured = true;
   config_.opId = doc["op_id"] | 0;
   config_.configVersion = cfgVersion;
@@ -201,16 +244,34 @@ MotorAckResult MotorController::applyConfigJson(
   safeCopy(config_.direction, sizeof(config_.direction), direction);
   safeCopy(config_.lastCommandId, sizeof(config_.lastCommandId), commandId);
 
-  result.applied = true;
-  result.configVersion = cfgVersion;
-  safeCopy(result.status, sizeof(result.status), "applied");
+  directionSign_ = (std::strcmp(direction, "ANTI_HORARIO") == 0) ? -1 : 1;
+
   if (physicalEnabled_) {
-    safeCopy(result.message, sizeof(result.message),
-             "Parametros validados e aplicados no controlador do motor.");
+    if (speed <= 0.0f) {
+      stop("velocidade zero na configuracao");
+      safeCopy(result.message, sizeof(result.message),
+               "Parametros aplicados: velocidade zero, motor parado.");
+    } else {
+      stepIntervalMicros_ = computeStepIntervalUs(speed);
+      continuousMode_ = true;
+      remainingSteps_ = 0;
+      running_ = true;
+      lastStepMicros_ = micros();
+      safeCopy(result.message, sizeof(result.message),
+               "Parametros aplicados: motor em giro continuo.");
+    }
   } else {
+    running_ = false;
+    continuousMode_ = false;
+    remainingSteps_ = 0;
+    deenergizeCoils();
     safeCopy(result.message, sizeof(result.message),
              "Parametros validados e armazenados (sem movimento fisico: MOTOR_PHYSICAL_ENABLED=0).");
   }
+
+  result.applied = true;
+  result.configVersion = cfgVersion;
+  safeCopy(result.status, sizeof(result.status), "applied");
 
   Serial.print("[MOTOR] Configuracao v");
   Serial.print(config_.configVersion);
@@ -224,5 +285,55 @@ MotorAckResult MotorController::applyConfigJson(
   Serial.print(config_.direction);
   Serial.println(").");
 
+  return result;
+}
+
+MotorAckResult MotorController::applyCommandJson(
+    const JsonDocument& doc,
+    const char* expectedDeviceId) {
+  MotorAckResult result{};
+  result.validRequest = false;
+  result.applied = false;
+  result.duplicate = false;
+  result.configVersion = config_.configVersion;
+  safeCopy(result.status, sizeof(result.status), "rejected");
+
+  const char* commandId = doc["command_id"] | "";
+  const char* targetDevice = doc["device_id"] | "";
+  const char* action = doc["command"] | (doc["action"] | "");
+  const char* reason = doc["reason"] | "comando remoto";
+
+  if (std::strlen(commandId) == 0) {
+    safeCopy(result.message, sizeof(result.message), "command_id ausente no comando.");
+    return result;
+  }
+  safeCopy(result.commandId, sizeof(result.commandId), commandId);
+  result.validRequest = true;
+
+  if (expectedDeviceId != nullptr && std::strlen(targetDevice) > 0 &&
+      std::strcmp(targetDevice, expectedDeviceId) != 0) {
+    safeCopy(result.message, sizeof(result.message), "Comando destinado a outro device_id.");
+    return result;
+  }
+
+  if (std::strlen(lastStopCommandId_) > 0 &&
+      std::strcmp(lastStopCommandId_, commandId) == 0) {
+    result.applied = true;
+    result.duplicate = true;
+    safeCopy(result.status, sizeof(result.status), "applied");
+    safeCopy(result.message, sizeof(result.message), "Comando STOP duplicado ja aplicado.");
+    return result;
+  }
+
+  if (std::strcmp(action, "STOP") == 0) {
+    stop(reason);
+    safeCopy(lastStopCommandId_, sizeof(lastStopCommandId_), commandId);
+    result.applied = true;
+    safeCopy(result.status, sizeof(result.status), "applied");
+    safeCopy(result.message, sizeof(result.message), "Motor parado via comando STOP.");
+    return result;
+  }
+
+  safeCopy(result.message, sizeof(result.message), "Acao de comando nao suportada.");
   return result;
 }

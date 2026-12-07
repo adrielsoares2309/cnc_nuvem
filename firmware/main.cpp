@@ -211,31 +211,19 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
   }
 #endif
 
-  if (std::strcmp(topic, MQTT_TOPIC_COMMANDS) == 0
-#if ENABLE_HYBRID_MOTOR_SUBSCRIPTION
-      || std::strcmp(topic, MQTT_TOPIC_MOTOR_COMMANDS) == 0
-#endif
-  ) {
-    const char* cmdId = doc["command_id"] | "";
-    const char* targetDev = doc["device_id"] | DEVICE_ID;
-    const char* ackTopic =
-        (std::strcmp(targetDev, MOTOR_LOGICAL_DEVICE_ID) == 0)
-            ? MQTT_TOPIC_MOTOR_CONFIG_ACK
-            : MQTT_TOPIC_CONFIG_ACK;
-
-    MotorAckResult ack{};
-    ack.validRequest = std::strlen(cmdId) > 0;
-    ack.applied = false;
-    ack.duplicate = false;
-    ack.configVersion = motorController.currentConfig().configVersion;
-    std::strncpy(ack.commandId, cmdId, sizeof(ack.commandId) - 1U);
-    std::strncpy(ack.status, "rejected", sizeof(ack.status) - 1U);
-    std::strncpy(
-        ack.message,
-        "Comando de movimento fisico rejeitado: acionamento desabilitado ate validacao em bancada.",
-        sizeof(ack.message) - 1U);
-    publicarAckMotor(ackTopic, targetDev, ack);
+  if (std::strcmp(topic, MQTT_TOPIC_COMMANDS) == 0) {
+    const MotorAckResult ack = motorController.applyCommandJson(doc, DEVICE_ID);
+    publicarAckMotor(MQTT_TOPIC_CONFIG_ACK, DEVICE_ID, ack);
+    return;
   }
+
+#if ENABLE_HYBRID_MOTOR_SUBSCRIPTION
+  if (std::strcmp(topic, MQTT_TOPIC_MOTOR_COMMANDS) == 0) {
+    const MotorAckResult ack = motorController.applyCommandJson(doc, MOTOR_LOGICAL_DEVICE_ID);
+    publicarAckMotor(MQTT_TOPIC_MOTOR_CONFIG_ACK, MOTOR_LOGICAL_DEVICE_ID, ack);
+    return;
+  }
+#endif
 }
 
 void iniciarWiFi() {
@@ -312,6 +300,7 @@ void publicarHeartbeat() {
   doc["ip"] = WiFi.localIP().toString();
   doc["queue_pending"] = filaRfidQuantidade;
   doc["motor_physical_enabled"] = motorController.isPhysicalEnabled();
+  doc["motor_running"] = motorController.isRunning();
   doc["motor_config_version"] = motorController.currentConfig().configVersion;
 
   JsonArray caps = doc["capabilities"].to<JsonArray>();

@@ -31,6 +31,12 @@ class MotorConfigUpdateRequest(BaseModel):
     motor_sentido: Literal["HORARIO", "ANTI_HORARIO"] = "HORARIO"
 
 
+class MotorStopRequest(BaseModel):
+    op_id: int | None = None
+    device_id: str | None = Field(default=None, min_length=1, max_length=80)
+    reason: str = Field(default="PARADA_MANUAL", min_length=1, max_length=160)
+
+
 class ComandoDispositivoOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

@@ -195,6 +195,14 @@ def test_auth_and_rbac_enforcement(isolated_env):
         ).status_code
         == 403
     )
+    assert (
+        client.post(
+            "/api/v1/motor/stop",
+            headers=op_headers,
+            json={"device_id": "motor-01", "reason": "TESTE"},
+        ).status_code
+        == 403
+    )
 
 
 def test_op_integrity_results_stops_and_indicators(isolated_env):
@@ -574,6 +582,43 @@ def test_mqtt_rfid_idempotency_metrics_and_motor_ack(isolated_env):
         assert cmd_check.status_code == 200
         assert cmd_check.json()["status"] == "APPLIED"
         assert "trava de seguranca" in (cmd_check.json()["ack_message"] or "")
+
+        # E2) Parada manual via POST /api/v1/motor/stop + ACK
+        stop_resp = client.post(
+            "/api/v1/motor/stop",
+            headers=headers,
+            json={"op_id": op_ok["id"], "device_id": dev_motor, "reason": "PARADA_MANUAL"},
+        )
+        assert stop_resp.status_code == 200, stop_resp.text
+        stop_cmd_id = stop_resp.json()["command_id"]
+        assert stop_resp.json()["command_type"] == "MOTOR_STOP"
+        assert stop_resp.json()["topic"] == f"producao/dispositivos/{dev_motor}/comandos"
+        assert stop_resp.json()["payload_json"]["command"] == "STOP"
+
+        # E3) Abertura de parada em producao e conclusao de OP enfileiram MOTOR_STOP
+        open_stop = client.post(
+            "/api/v1/production/stops",
+            headers=headers,
+            json={"op_id": op_ok["id"], "motivo": "AJUSTE_DE_MAQUINA"},
+        )
+        assert open_stop.status_code == 201
+        conclude_ok = client.patch(
+            f"/api/v1/ops/{op_ok['id']}",
+            headers=headers,
+            json={"status": "CONCLUIDA"},
+        )
+        assert conclude_ok.status_code == 200
+        assert conclude_ok.json()["uid_rfid"] is None
+
+        cmds_for_op = client.get(
+            f"/api/v1/motor/commands?op_id={op_ok['id']}", headers=headers
+        ).json()
+        stop_cmds = [c for c in cmds_for_op if c["command_type"] == "MOTOR_STOP"]
+        stop_reasons = [c["payload_json"].get("reason") for c in stop_cmds]
+        assert "PARADA_MANUAL" in stop_reasons
+        assert "PARADA_AJUSTE_DE_MAQUINA" in stop_reasons
+        assert "OP_CONCLUIDA" in stop_reasons
+        assert all(c["device_id"] == dev_motor for c in stop_cmds)
 
         # F) LWT offline atualiza status do dispositivo
         handle_mqtt_message(db, f"producao/dispositivos/{dev_rfid}/availability", b"offline")

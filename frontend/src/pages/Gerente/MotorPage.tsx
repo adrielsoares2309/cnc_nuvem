@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { AlertCircle, CheckCircle2, RefreshCw, Send, Settings } from "lucide-react";
+import { AlertCircle, CheckCircle2, RefreshCw, Send, Settings, Square } from "lucide-react";
 import { StatusBadge } from "../../components/StatusBadge";
 import { api, ApiError } from "../../services/api";
 import type {
@@ -128,6 +128,30 @@ export function MotorPage(): React.ReactElement {
       setFeedback({
         type: "error",
         text: err instanceof ApiError ? err.message : "Erro ao enviar configuracao do motor.",
+      });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleStopMotor = async () => {
+    setFeedback(null);
+    setSubmitting(true);
+    try {
+      const cmd = await api.stopMotor({
+        op_id: selectedOpId ? Number(selectedOpId) : null,
+        device_id: deviceId.trim() || "motor-01",
+        reason: "PARADA_MANUAL",
+      });
+      setFeedback({
+        type: "success",
+        text: `Comando STOP (${cmd.command_id.slice(0, 8)}...) enviado para ${cmd.device_id} (estado: ${cmd.status}).`,
+      });
+      await loadData();
+    } catch (err) {
+      setFeedback({
+        type: "error",
+        text: err instanceof ApiError ? err.message : "Erro ao enviar comando de parada.",
       });
     } finally {
       setSubmitting(false);
@@ -317,6 +341,15 @@ export function MotorPage(): React.ReactElement {
                   <Send size={15} strokeWidth={1.9} />
                   {submitting ? "Persistindo e publicando..." : "Salvar e Publicar Configuracao"}
                 </button>
+                <button
+                  type="button"
+                  className="btn btn-danger"
+                  disabled={submitting}
+                  onClick={handleStopMotor}
+                >
+                  <Square size={14} strokeWidth={2} />
+                  Parar Motor
+                </button>
               </div>
             </form>
           )}
@@ -336,6 +369,7 @@ export function MotorPage(): React.ReactElement {
                 <thead>
                   <tr>
                     <th>Command ID</th>
+                    <th>Tipo</th>
                     <th>OP</th>
                     <th>Dispositivo</th>
                     <th>Versao</th>
@@ -349,6 +383,9 @@ export function MotorPage(): React.ReactElement {
                     <tr key={c.id}>
                       <td className="mono" style={{ fontSize: 11.5 }}>
                         {c.command_id.slice(0, 12)}...
+                      </td>
+                      <td className="mono" style={{ fontSize: 11.5 }}>
+                        {c.command_type}
                       </td>
                       <td className="mono">{c.numero_op || (c.op_id ? `#${c.op_id}` : "—")}</td>
                       <td className="mono">{c.device_id}</td>

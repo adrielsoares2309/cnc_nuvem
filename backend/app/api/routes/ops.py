@@ -23,6 +23,7 @@ from app.services.op_service import (
     update_op,
 )
 from app.services.producao_service import create_production_result
+from app.workers.background import flush_pending_outbox_once
 
 router = APIRouter(prefix="/ops", tags=["Ordens de Producao"])
 
@@ -85,9 +86,11 @@ def patch_op(
     op_id: int,
     payload: OrdemProducaoUpdate,
     db: Session = Depends(get_db),
-    _current_user: Usuario = Depends(require_roles("GESTOR", "ADMIN")),
+    current_user: Usuario = Depends(require_roles("GESTOR", "ADMIN")),
 ) -> OrdemProducaoOut:
-    op = update_op(db, op_id, payload)
+    op = update_op(db, op_id, payload, user_id=current_user.id)
+    if op.status in ("CONCLUIDA", "CANCELADA"):
+        flush_pending_outbox_once(db)
     return OrdemProducaoOut.model_validate(op)
 
 

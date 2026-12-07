@@ -19,6 +19,7 @@ from app.services.producao_service import (
     list_production_results,
     list_stop_events,
 )
+from app.workers.background import flush_pending_outbox_once
 
 router = APIRouter(prefix="/production", tags=["Producao e Paradas"])
 
@@ -62,9 +63,11 @@ def get_stops(
 def post_stop(
     payload: EventoParadaCreate,
     db: Session = Depends(get_db),
-    _current_user: Usuario = Depends(require_roles("GESTOR", "ADMIN")),
+    current_user: Usuario = Depends(require_roles("GESTOR", "ADMIN")),
 ) -> EventoParadaOut:
-    parada = create_stop_event(db, payload)
+    parada = create_stop_event(db, payload, user_id=current_user.id)
+    if parada.fim_parada is None:
+        flush_pending_outbox_once(db)
     return EventoParadaOut.model_validate(parada)
 
 

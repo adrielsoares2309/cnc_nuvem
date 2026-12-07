@@ -33,22 +33,29 @@ class MotorController {
 
   void begin();
   void deenergizeCoils();
+  void stop(const char* reason = nullptr);
   void onCommunicationLost();
   void loop();
 
   MotorAckResult applyConfigJson(const JsonDocument& doc, const char* expectedDeviceId);
+  MotorAckResult applyCommandJson(const JsonDocument& doc, const char* expectedDeviceId);
   const MotorConfig& currentConfig() const { return config_; }
   bool isPhysicalEnabled() const { return physicalEnabled_; }
+  bool isRunning() const { return running_; }
 
  private:
   void applyPhase(uint8_t stepIndex);
 
   MotorConfig config_;
   bool physicalEnabled_;
+  bool running_;
+  bool continuousMode_;
+  int8_t directionSign_;
   uint8_t currentStepIndex_;
   int32_t remainingSteps_;
   unsigned long lastStepMicros_;
   unsigned long stepIntervalMicros_;
+  char lastStopCommandId_[64];
 };
 
 #endif // MOTOR_CONTROLLER_H

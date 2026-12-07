@@ -7,6 +7,7 @@ import {
   Cpu,
   Radio,
   RefreshCw,
+  Square,
   WifiOff,
 } from "lucide-react";
 import { StatusBadge } from "../../components/StatusBadge";
@@ -136,6 +137,26 @@ export function ProcessoPage(): React.ReactElement {
     }
   };
 
+  const handleStopMotor = async () => {
+    setStopFeedback(null);
+    try {
+      const cmd = await api.stopMotor({
+        op_id: processo?.ordem?.id ?? null,
+        reason: "PARADA_MANUAL",
+      });
+      setStopFeedback({
+        type: "success",
+        text: `Comando STOP (${cmd.command_id.slice(0, 8)}...) enviado para ${cmd.device_id} (${cmd.status}).`,
+      });
+      await loadAll();
+    } catch (err) {
+      setStopFeedback({
+        type: "error",
+        text: err instanceof ApiError ? err.message : "Erro ao enviar comando de parada do motor.",
+      });
+    }
+  };
+
   return (
     <div>
       <div className="erp-page-header">
@@ -245,7 +266,17 @@ export function ProcessoPage(): React.ReactElement {
                 <Radio size={15} strokeWidth={1.9} />
                 Processo Atual Identificado por RFID
               </h2>
-              {processo && <StatusBadge value={processo.estado} />}
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                {processo && <StatusBadge value={processo.estado} />}
+                <button
+                  type="button"
+                  className="btn btn-danger btn-sm"
+                  onClick={handleStopMotor}
+                >
+                  <Square size={13} strokeWidth={2} />
+                  Parar Motor
+                </button>
+              </div>
             </div>
             <div className="panel-body">
               {!processo || processo.estado === "AGUARDANDO_LEITURA" ? (

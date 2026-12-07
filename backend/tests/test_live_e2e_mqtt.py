@@ -53,6 +53,9 @@ def test_full_end_to_end_live_mqtt_postgres_sse_flow():
     created_cmd_ids: list[str] = []
 
     db = SessionLocal()
+    motor_existed_before = (
+        db.query(Dispositivo).filter(Dispositivo.device_id == dev_motor).first() is not None
+    )
     gestor = Usuario(
         nome="Gestor E2E",
         usuario=f"{prefix.lower()}_gestor",
@@ -78,8 +81,10 @@ def test_full_end_to_end_live_mqtt_postgres_sse_flow():
     sse_stop = threading.Event()
     motor_received: list[dict] = []
     motor_event = threading.Event()
+    stop_received: list[dict] = []
+    stop_event = threading.Event()
 
-    # Cliente MQTT simulando recebimento de configuracao e resposta ACK (teste de protocolo)
+    # Cliente MQTT simulando recebimento de configuracao e comando STOP com resposta ACK
     sim_client = mqtt.Client(
         callback_api_version=mqtt.CallbackAPIVersion.VERSION2,
         client_id=f"e2e-sim-{prefix.lower()}",
@@ -87,6 +92,7 @@ def test_full_end_to_end_live_mqtt_postgres_sse_flow():
 
     def on_sim_connect(client, _userdata, _flags, _rc, _props):
         client.subscribe(f"producao/dispositivos/{dev_motor}/config/set", qos=1)
+        client.subscribe(f"producao/dispositivos/{dev_motor}/comandos", qos=1)
 
     def on_sim_message(client, _userdata, msg):
         try:
@@ -94,9 +100,13 @@ def test_full_end_to_end_live_mqtt_postgres_sse_flow():
         except Exception:
             return
         if payload.get("numero_op") == f"{prefix}-OP":
-            motor_received.append(payload)
             cmd_id = payload["command_id"]
             created_cmd_ids.append(cmd_id)
+            is_stop = payload.get("command") == "STOP"
+            if is_stop:
+                stop_received.append(payload)
+            else:
+                motor_received.append(payload)
             ack_payload = {
                 "schema_version": 1,
                 "command_id": cmd_id,
@@ -104,14 +114,21 @@ def test_full_end_to_end_live_mqtt_postgres_sse_flow():
                 "config_version": payload["config_version"],
                 "status": "applied",
                 "physical_actuation_enabled": False,
-                "message": "Teste E2E protocolo ACK validado (sem acionamento fisico).",
+                "message": (
+                    "Teste E2E comando STOP aplicado."
+                    if is_stop
+                    else "Teste E2E protocolo ACK validado (sem acionamento fisico)."
+                ),
             }
             client.publish(
                 f"producao/dispositivos/{dev_motor}/config/ack",
                 json.dumps(ack_payload),
                 qos=1,
             )
-            motor_event.set()
+            if is_stop:
+                stop_event.set()
+            else:
+                motor_event.set()
 
     sim_client.on_connect = on_sim_connect
     sim_client.on_message = on_sim_message
@@ -209,6 +226,23 @@ def test_full_end_to_end_live_mqtt_postgres_sse_flow():
             sse_event_names = [e.get("event") for e in sse_events]
             assert "rfid.read" in sse_event_names, f"SSE events recebidos: {sse_event_names}"
             assert "motor.command" in sse_event_names, f"SSE events recebidos: {sse_event_names}"
+
+            # 8. Concluir OP deve desvincular RFID e disparar STOP automatico via MQTT
+            conclude_resp = http.patch(
+                f"/api/v1/ops/{op['id']}",
+                headers=g_headers,
+                json={"status": "CONCLUIDA"},
+            )
+            assert conclude_resp.status_code == 200
+            assert conclude_resp.json()["uid_rfid"] is None
+            assert stop_event.wait(timeout=8.0), "Comando STOP automatico nao recebido via MQTT"
+            assert len(stop_received) == 1
+            assert stop_received[0]["command"] == "STOP"
+            time.sleep(0.5)
+            cmds = http.get(f"/api/v1/motor/commands?op_id={op['id']}", headers=g_headers).json()
+            stop_cmds = [c for c in cmds if c["command_type"] == "MOTOR_STOP"]
+            assert len(stop_cmds) == 1
+            assert stop_cmds[0]["status"] == "APPLIED"
     finally:
         sse_stop.set()
         sim_client.disconnect()
@@ -242,13 +276,14 @@ def test_full_end_to_end_live_mqtt_postgres_sse_flow():
                         ComandoDispositivo.command_id.in_(created_cmd_ids)
                     )
                 )
-            # Remove dispositivo motor-01 criado apenas pelo ACK do teste E2E
-            cleanup_db.execute(
-                delete(Dispositivo).where(
-                    Dispositivo.device_id == dev_motor,
-                    Dispositivo.status_origem == "MOTOR_ACK",
+            # Remove dispositivo motor-01 somente se nao existia antes do teste
+            if not motor_existed_before:
+                cleanup_db.execute(
+                    delete(Dispositivo).where(
+                        Dispositivo.device_id == dev_motor,
+                        Dispositivo.status_origem == "MOTOR_ACK",
+                    )
                 )
-            )
             if created_user_ids:
                 cleanup_db.execute(delete(Usuario).where(Usuario.id.in_(created_user_ids)))
             cleanup_db.commit()

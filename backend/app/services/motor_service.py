@@ -12,14 +12,14 @@ from app.core.config import get_settings
 from app.core.realtime import realtime_broker
 from app.models.comando_dispositivo import ComandoDispositivo
 from app.models.ordem_producao import OrdemProducao
-from app.mqtt.topics import topic_motor_config_set
+from app.mqtt.topics import topic_motor_commands, topic_motor_config_set
 from app.schemas.motor import (
     ComandoDispositivoOut,
     MotorConfigStateOut,
     MotorConfigUpdateRequest,
+    MotorStopRequest,
 )
 from app.services.device_service import touch_device
-from app.services.op_service import get_op_by_id
 
 logger = logging.getLogger(__name__)
 
@@ -110,12 +110,124 @@ def enqueue_motor_config_for_op(
     return cmd
 
 
+def _get_op_or_404(db: Session, op_id: int) -> OrdemProducao:
+    op = db.scalar(select(OrdemProducao).where(OrdemProducao.id == op_id))
+    if op is None:
+        raise AppError(
+            code="OP_NOT_FOUND",
+            message="Ordem de producao nao encontrada.",
+            status_code=status.HTTP_404_NOT_FOUND,
+        )
+    return op
+
+
+def resolve_motor_device_id_for_op(
+    db: Session,
+    op_id: int | None,
+    device_id: str | None = None,
+) -> str:
+    if device_id and device_id.strip():
+        return device_id.strip()
+    if op_id is not None:
+        last_cmd = db.scalar(
+            select(ComandoDispositivo)
+            .where(ComandoDispositivo.op_id == op_id)
+            .order_by(ComandoDispositivo.id.desc())
+            .limit(1)
+        )
+        if last_cmd is not None and last_cmd.device_id:
+            return last_cmd.device_id
+    return get_settings().mqtt_default_motor_device_id
+
+
+def build_motor_stop_payload(
+    command_id: str,
+    device_id: str,
+    config_version: int,
+    reason: str,
+    op: OrdemProducao | None = None,
+) -> dict[str, Any]:
+    return {
+        "schema_version": 1,
+        "command_id": command_id,
+        "device_id": device_id,
+        "op_id": op.id if op is not None else None,
+        "numero_op": op.numero_op if op is not None else None,
+        "config_version": config_version,
+        "command": "STOP",
+        "action": "STOP",
+        "reason": reason,
+        "issued_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+def enqueue_motor_stop_command(
+    db: Session,
+    op: OrdemProducao | None = None,
+    device_id: str | None = None,
+    reason: str = "PARADA_MANUAL",
+    created_by_user_id: int | None = None,
+) -> ComandoDispositivo:
+    """Enfileira comando MOTOR_STOP na tabela Outbox (sem commit — chamador controla transacao)."""
+    target_device = resolve_motor_device_id_for_op(
+        db, op_id=op.id if op is not None else None, device_id=device_id
+    )
+    next_version = _next_config_version(db, target_device)
+    command_id = str(uuid.uuid4())
+    payload = build_motor_stop_payload(
+        command_id=command_id,
+        device_id=target_device,
+        config_version=next_version,
+        reason=reason,
+        op=op,
+    )
+    cmd = ComandoDispositivo(
+        command_id=command_id,
+        op_id=op.id if op is not None else None,
+        device_id=target_device,
+        config_version=next_version,
+        command_type="MOTOR_STOP",
+        topic=topic_motor_commands(target_device),
+        payload_json=payload,
+        status="PENDING",
+        tentativas=0,
+        created_by_user_id=created_by_user_id,
+    )
+    db.add(cmd)
+    return cmd
+
+
+def stop_motor_and_enqueue(
+    db: Session,
+    request: MotorStopRequest,
+    user_id: int | None = None,
+) -> ComandoDispositivo:
+    op = _get_op_or_404(db, request.op_id) if request.op_id is not None else None
+    cmd = enqueue_motor_stop_command(
+        db=db,
+        op=op,
+        device_id=request.device_id,
+        reason=request.reason.strip(),
+        created_by_user_id=user_id,
+    )
+    db.commit()
+    db.refresh(cmd)
+
+    cmd_out = _serialize_command(cmd, op.numero_op if op is not None else None)
+    realtime_broker.publish("motor.command", cmd_out.model_dump(mode="json"))
+    logger.info(
+        "Motor STOP command persisted and queued for publish",
+        extra={"command_id": cmd.command_id, "device_id": cmd.device_id},
+    )
+    return cmd
+
+
 def update_motor_config_and_enqueue(
     db: Session,
     request: MotorConfigUpdateRequest,
     user_id: int | None = None,
 ) -> tuple[OrdemProducao, ComandoDispositivo]:
-    op = get_op_by_id(db, request.op_id)
+    op = _get_op_or_404(db, request.op_id)
     if op.status in ("CONCLUIDA", "CANCELADA"):
         raise AppError(
             code="OP_CLOSED",
@@ -276,7 +388,7 @@ def get_motor_config_state(
 
     op: OrdemProducao | None = None
     if op_id is not None:
-        op = get_op_by_id(db, op_id)
+        op = _get_op_or_404(db, op_id)
     else:
         op = db.scalar(
             select(OrdemProducao)

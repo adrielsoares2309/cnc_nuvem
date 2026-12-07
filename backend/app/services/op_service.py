@@ -116,8 +116,17 @@ def create_op(db: Session, data: OrdemProducaoCreate) -> OrdemProducao:
     return op
 
 
-def update_op(db: Session, op_id: int, data: OrdemProducaoUpdate) -> OrdemProducao:
+def update_op(
+    db: Session,
+    op_id: int,
+    data: OrdemProducaoUpdate,
+    user_id: int | None = None,
+) -> OrdemProducao:
+    from app.schemas.motor import ComandoDispositivoOut
+    from app.services.motor_service import enqueue_motor_stop_command
+
     op = get_op_by_id(db, op_id)
+    previous_status = op.status
     changes = data.model_dump(exclude_unset=True)
 
     if "status" in changes and changes["status"] is not None:
@@ -157,10 +166,27 @@ def update_op(db: Session, op_id: int, data: OrdemProducaoUpdate) -> OrdemProduc
         setattr(op, key, value)
 
     op.atualizada_em = datetime.now(timezone.utc)
+
+    stop_cmd = None
+    if previous_status != op.status and op.status in ("CONCLUIDA", "CANCELADA"):
+        stop_cmd = enqueue_motor_stop_command(
+            db=db,
+            op=op,
+            device_id=None,
+            reason=f"OP_{op.status}",
+            created_by_user_id=user_id,
+        )
+
     db.commit()
     db.refresh(op)
+    if stop_cmd is not None:
+        db.refresh(stop_cmd)
 
     realtime_broker.publish("op.updated", OrdemProducaoOut.model_validate(op).model_dump(mode="json"))
+    if stop_cmd is not None:
+        cmd_out = ComandoDispositivoOut.model_validate(stop_cmd)
+        cmd_out.numero_op = op.numero_op
+        realtime_broker.publish("motor.command", cmd_out.model_dump(mode="json"))
     return op
 
 

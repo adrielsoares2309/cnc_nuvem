@@ -224,7 +224,14 @@ def list_production_results(
     return [ResultadoProducaoOut.model_validate(r) for r in rows]
 
 
-def create_stop_event(db: Session, data: EventoParadaCreate) -> EventoParada:
+def create_stop_event(
+    db: Session,
+    data: EventoParadaCreate,
+    user_id: int | None = None,
+) -> EventoParada:
+    from app.schemas.motor import ComandoDispositivoOut
+    from app.services.motor_service import enqueue_motor_stop_command
+
     op = get_op_by_id(db, data.op_id)
     if op.status in ("CONCLUIDA", "CANCELADA"):
         raise AppError(
@@ -249,13 +256,30 @@ def create_stop_event(db: Session, data: EventoParadaCreate) -> EventoParada:
         observacao=data.observacao,
     )
     db.add(parada)
+
+    stop_cmd = None
+    if data.fim_parada is None:
+        stop_cmd = enqueue_motor_stop_command(
+            db=db,
+            op=op,
+            device_id=None,
+            reason=f"PARADA_{data.motivo}",
+            created_by_user_id=user_id,
+        )
+
     db.commit()
     db.refresh(parada)
+    if stop_cmd is not None:
+        db.refresh(stop_cmd)
 
     realtime_broker.publish(
         "stop.updated",
         EventoParadaOut.model_validate(parada).model_dump(mode="json"),
     )
+    if stop_cmd is not None:
+        cmd_out = ComandoDispositivoOut.model_validate(stop_cmd)
+        cmd_out.numero_op = op.numero_op
+        realtime_broker.publish("motor.command", cmd_out.model_dump(mode="json"))
     return parada
 
 

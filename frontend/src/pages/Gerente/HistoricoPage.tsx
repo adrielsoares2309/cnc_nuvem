@@ -114,9 +114,15 @@ export function HistoricoPage(): React.ReactElement {
     setActionFeedback(null);
     try {
       const updated = await api.updateOp(op.id, { status: targetStatus });
+      const extraNote =
+        updated.status === "CONCLUIDA"
+          ? " Tag RFID desvinculada e comando STOP enviado ao motor."
+          : updated.status === "CANCELADA"
+            ? " Comando STOP enviado ao motor."
+            : "";
       setActionFeedback({
         type: "success",
-        text: `Estado da OP ${updated.numero_op} atualizado para ${updated.status}.`,
+        text: `Estado da OP ${updated.numero_op} atualizado para ${updated.status}.${extraNote}`,
       });
       await loadList();
       await loadDetail(updated);

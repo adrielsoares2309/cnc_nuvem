@@ -309,6 +309,17 @@ export const api = {
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
     return request<ComandoDispositivo[]>(`/motor/commands${suffix}`);
   },
+
+  stopMotor(payload: {
+    op_id?: number | null;
+    device_id?: string;
+    reason?: string;
+  } = {}): Promise<ComandoDispositivo> {
+    return request<ComandoDispositivo>("/motor/stop", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
 };
 
 export function normalizeHexUidInput(raw: string): string {
