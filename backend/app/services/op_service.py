@@ -120,7 +120,26 @@ def update_op(db: Session, op_id: int, data: OrdemProducaoUpdate) -> OrdemProduc
     op = get_op_by_id(db, op_id)
     changes = data.model_dump(exclude_unset=True)
 
-    if "uid_rfid" in changes and changes["uid_rfid"] is not None:
+    if "status" in changes and changes["status"] is not None:
+        new_status = changes["status"]
+        if op.status in ("CONCLUIDA", "CANCELADA") and new_status != op.status:
+            raise AppError(
+                code="INVALID_STATUS_TRANSITION",
+                message=f"Nao e permitido alterar o estado de uma OP ja {op.status}.",
+                status_code=status.HTTP_409_CONFLICT,
+            )
+
+    target_status = changes.get("status", op.status)
+    if target_status == "CONCLUIDA":
+        # Ao concluir a OP, desvincula o UID RFID para permitir reutilizacao em novas OPs
+        changes["uid_rfid"] = None
+    elif "uid_rfid" in changes and changes["uid_rfid"] is not None:
+        if op.status == "CANCELADA":
+            raise AppError(
+                code="OP_CLOSED",
+                message="Nao e permitido associar tag RFID a uma OP cancelada.",
+                status_code=status.HTTP_409_CONFLICT,
+            )
         existing_uid = db.scalar(
             select(OrdemProducao).where(
                 OrdemProducao.uid_rfid == changes["uid_rfid"],
@@ -131,15 +150,6 @@ def update_op(db: Session, op_id: int, data: OrdemProducaoUpdate) -> OrdemProduc
             raise AppError(
                 code="UID_RFID_ALREADY_ASSOCIATED",
                 message=f"O UID RFID '{changes['uid_rfid']}' ja esta associado a OP '{existing_uid.numero_op}'.",
-                status_code=status.HTTP_409_CONFLICT,
-            )
-
-    if "status" in changes and changes["status"] is not None:
-        new_status = changes["status"]
-        if op.status in ("CONCLUIDA", "CANCELADA") and new_status != op.status:
-            raise AppError(
-                code="INVALID_STATUS_TRANSITION",
-                message=f"Nao e permitido alterar o estado de uma OP ja {op.status}.",
                 status_code=status.HTTP_409_CONFLICT,
             )
 

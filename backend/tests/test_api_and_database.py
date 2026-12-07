@@ -355,6 +355,31 @@ def test_op_integrity_results_stops_and_indicators(isolated_env):
     finally:
         db.close()
 
+    # 8. Concluir OP deve desvincular o UID RFID e permitir reutilizacao em nova OP
+    conclude_resp = client.patch(
+        f"/api/v1/ops/{op['id']}",
+        headers=headers,
+        json={"status": "CONCLUIDA"},
+    )
+    assert conclude_resp.status_code == 200, conclude_resp.text
+    assert conclude_resp.json()["status"] == "CONCLUIDA"
+    assert conclude_resp.json()["uid_rfid"] is None
+
+    reused_resp = client.post(
+        "/api/v1/ops",
+        headers=headers,
+        json={
+            "numero_op": f"{prefix}-OP03-REUSO",
+            "produto": "Peca Reuso Tag",
+            "quantidade_planejada": 30,
+            "uid_rfid": uid_expected,
+        },
+    )
+    assert reused_resp.status_code == 201, reused_resp.text
+    op_reused = reused_resp.json()
+    isolated_env["created_op_ids"].append(op_reused["id"])
+    assert op_reused["uid_rfid"] == uid_expected
+
 
 def test_mqtt_rfid_idempotency_metrics_and_motor_ack(isolated_env):
     client = isolated_env["client"]
