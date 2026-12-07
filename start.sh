@@ -2,6 +2,11 @@
 set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+RUNTIME_DIR="$PROJECT_DIR/.runtime"
+mkdir -p "$RUNTIME_DIR"
+TUNNEL_PID_FILE="$RUNTIME_DIR/cloudflared.pid"
+TUNNEL_LOG_FILE="$RUNTIME_DIR/cloudflared.log"
+TUNNEL_URL_FILE="$RUNTIME_DIR/cloudflare-url"
 BACKEND_DIR="$PROJECT_DIR/backend"
 FRONTEND_DIR="$PROJECT_DIR/frontend"
 FIRMWARE_CONFIG="$PROJECT_DIR/firmware/config.h"
@@ -10,6 +15,7 @@ BACKEND_CONTAINER="cnc-cloud-backend"
 FRONTEND_CONTAINER="cnc-cloud-frontend"
 BACKEND_IMAGE="cnc-cloud-backend:latest"
 FRONTEND_PORT="${FRONTEND_PORT:-5173}"
+CLOUDFLARED_BIN="${CLOUDFLARED_BIN:-$(command -v cloudflared || true)}"
 
 REBUILD_BACKEND=false
 REBUILD_FRONTEND=false
@@ -187,6 +193,46 @@ if [[ "$FRONTEND_OK" != "true" ]]; then
   exit 1
 fi
 
+# Publica o frontend validado via Cloudflare Quick Tunnel (URL temporaria).
+CLOUDFLARE_URL=""
+if [[ -n "$CLOUDFLARED_BIN" ]]; then
+  if [[ -f "$TUNNEL_PID_FILE" ]]; then
+    OLD_TUNNEL_PID="$(cat "$TUNNEL_PID_FILE" 2>/dev/null || true)"
+    if [[ "$OLD_TUNNEL_PID" =~ ^[0-9]+$ ]] && kill -0 "$OLD_TUNNEL_PID" 2>/dev/null; then
+      OLD_TUNNEL_CMD="$(ps -p "$OLD_TUNNEL_PID" -o args= 2>/dev/null || true)"
+      if [[ "$OLD_TUNNEL_CMD" == *cloudflared* ]]; then
+        kill "$OLD_TUNNEL_PID" 2>/dev/null || true
+      fi
+    fi
+  fi
+  rm -f "$TUNNEL_PID_FILE" "$TUNNEL_URL_FILE"
+  "$CLOUDFLARED_BIN" tunnel --no-autoupdate --url "http://127.0.0.1:${FRONTEND_PORT}" \
+    >"$TUNNEL_LOG_FILE" 2>&1 &
+  TUNNEL_PID=$!
+  echo "$TUNNEL_PID" > "$TUNNEL_PID_FILE"
+
+  for _ in $(seq 1 40); do
+    if ! kill -0 "$TUNNEL_PID" 2>/dev/null; then
+      break
+    fi
+    CLOUDFLARE_URL="$(grep -oE 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' "$TUNNEL_LOG_FILE" | head -n1 || true)"
+    if [[ -n "$CLOUDFLARE_URL" ]]; then
+      break
+    fi
+    sleep 0.5
+  done
+
+  if [[ -n "$CLOUDFLARE_URL" ]]; then
+    printf '%s\n' "$CLOUDFLARE_URL" > "$TUNNEL_URL_FILE"
+  else
+    echo "AVISO: Cloudflare Tunnel nao forneceu URL. Ultimas linhas do log:"
+    tail -n 8 "$TUNNEL_LOG_FILE" || true
+    rm -f "$TUNNEL_PID_FILE"
+  fi
+else
+  echo "AVISO: cloudflared nao encontrado; frontend ficara acessivel apenas pelos enderecos locais."
+fi
+
 # Descobrir IPs de acesso (LAN/VM e Tailscale, ignorando bridges Docker 172.* e IPv6)
 LAN_IP=""
 TAILSCALE_IP=""
@@ -228,6 +274,9 @@ echo "============================================================"
 echo "  Saude (API/DB/MQTT): $HEALTH_JSON"
 echo ""
 echo "  Frontend (local):      http://localhost:${FRONTEND_PORT}"
+if [[ -n "$CLOUDFLARE_URL" ]]; then
+  echo "  Frontend (Cloudflare): $CLOUDFLARE_URL"
+fi
 if [[ -n "$LAN_IP" ]]; then
   echo "  Frontend (rede/VM):    http://${LAN_IP}:${FRONTEND_PORT}"
 fi

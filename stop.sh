@@ -4,10 +4,24 @@ set -euo pipefail
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RUNTIME_DIR="$PROJECT_DIR/.runtime"
 PID_FILE="$RUNTIME_DIR/backend.pid"
+TUNNEL_PID_FILE="$RUNTIME_DIR/cloudflared.pid"
+TUNNEL_URL_FILE="$RUNTIME_DIR/cloudflare-url"
 BACKEND_CONTAINER="cnc-cloud-backend"
 FRONTEND_CONTAINER="cnc-cloud-frontend"
 
 echo "Encerrando aplicacao CNC em Nuvem..."
+
+if [[ -f "$TUNNEL_PID_FILE" ]]; then
+  TUNNEL_PID="$(cat "$TUNNEL_PID_FILE" 2>/dev/null || true)"
+  if [[ "$TUNNEL_PID" =~ ^[0-9]+$ ]] && kill -0 "$TUNNEL_PID" 2>/dev/null; then
+    TUNNEL_CMD="$(ps -p "$TUNNEL_PID" -o args= 2>/dev/null || true)"
+    if [[ "$TUNNEL_CMD" == *cloudflared* ]]; then
+      kill "$TUNNEL_PID" 2>/dev/null || true
+      echo "Cloudflare Tunnel encerrado (PID $TUNNEL_PID)."
+    fi
+  fi
+  rm -f "$TUNNEL_PID_FILE" "$TUNNEL_URL_FILE"
+fi
 
 if [[ -f "$PID_FILE" ]]; then
   PID="$(cat "$PID_FILE" 2>/dev/null || true)"

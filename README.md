@@ -121,7 +121,7 @@ Na raiz do projeto, execute:
 ./start.sh
 ```
 
-O script verifica PostgreSQL (`5432`) e Mosquitto (`1883`), aplica migrações Alembic, sobe o backend (`cnc-cloud-backend` na porta `8001`) e o frontend ERP (`cnc-cloud-frontend` na porta `5173`), valida `/api/v1/health` e exibe os links de acesso. Use `./start.sh --rebuild` para reconstruir backend e frontend, ou `./stop.sh` para encerrar os contêineres.
+O script verifica PostgreSQL (`5432`) e Mosquitto (`1883`), aplica migrações Alembic, sobe o backend (`cnc-cloud-backend` na porta `8001`) e o frontend ERP (`cnc-cloud-frontend` na porta `5173`), valida `/api/v1/health` e exibe os links de acesso. Se `cloudflared` estiver instalado, também abre um Cloudflare Quick Tunnel e exibe uma URL pública `trycloudflare.com`. Essa URL é temporária e muda quando o túnel é recriado; para um domínio permanente, configure um túnel nomeado no painel da Cloudflare. Use `./start.sh --rebuild` para reconstruir backend e frontend, ou `./stop.sh` para encerrar os contêineres e o túnel.
 
 ### 4.1. Banco de Dados (PostgreSQL 18) e Migrações Alembic
 

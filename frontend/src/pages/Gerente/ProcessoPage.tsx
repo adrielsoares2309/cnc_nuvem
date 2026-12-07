@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Clock,
   Cpu,
+  Play,
   Radio,
   RefreshCw,
   Square,
@@ -48,6 +49,10 @@ export function ProcessoPage(): React.ReactElement {
   const [stopObs, setStopObs] = useState("");
   const [stopSaving, setStopSaving] = useState(false);
   const [stopFeedback, setStopFeedback] = useState<{ type: "success" | "error"; text: string } | null>(
+    null
+  );
+  const [motorSubmitting, setMotorSubmitting] = useState(false);
+  const [motorFeedback, setMotorFeedback] = useState<{ type: "success" | "error"; text: string } | null>(
     null
   );
 
@@ -138,24 +143,89 @@ export function ProcessoPage(): React.ReactElement {
   };
 
   const handleStopMotor = async () => {
+    setMotorFeedback(null);
     setStopFeedback(null);
+    setMotorSubmitting(true);
     try {
       const cmd = await api.stopMotor({
         op_id: processo?.ordem?.id ?? null,
         reason: "PARADA_MANUAL",
       });
-      setStopFeedback({
+      setMotorFeedback({
         type: "success",
         text: `Comando STOP (${cmd.command_id.slice(0, 8)}...) enviado para ${cmd.device_id} (${cmd.status}).`,
       });
       await loadAll();
     } catch (err) {
-      setStopFeedback({
+      setMotorFeedback({
         type: "error",
         text: err instanceof ApiError ? err.message : "Erro ao enviar comando de parada do motor.",
       });
+    } finally {
+      setMotorSubmitting(false);
     }
   };
+
+  const handleStartProcess = async () => {
+    setMotorFeedback(null);
+    const op = processo?.ordem;
+    if (!op) {
+      setMotorFeedback({ type: "error", text: "Aproxime uma tag associada a uma OP antes de iniciar." });
+      return;
+    }
+
+    const speed = Number(op.motor_velocidade);
+    if (
+      !op.motor_passos_por_volta ||
+      !Number.isFinite(speed) ||
+      speed <= 0 ||
+      op.status === "CONCLUIDA" ||
+      op.status === "CANCELADA"
+    ) {
+      setMotorFeedback({
+        type: "error",
+        text: "Configure passos por volta e uma velocidade maior que zero para esta OP antes de iniciar.",
+      });
+      return;
+    }
+
+    setMotorSubmitting(true);
+    try {
+      const state = await api.updateMotorConfig({
+        op_id: op.id,
+        device_id: "motor-01",
+        motor_passos_por_volta: op.motor_passos_por_volta,
+        motor_microsteps: op.motor_microsteps ?? 1,
+        motor_velocidade: speed,
+        motor_aceleracao: Number(op.motor_aceleracao ?? 0),
+        motor_sentido: op.motor_sentido ?? "HORARIO",
+      });
+      const command = state.ultimo_comando;
+      setMotorFeedback({
+        type: "success",
+        text: `Comando de inicio ${command ? `(${command.command_id.slice(0, 8)}...)` : ""} enviado para ${state.device_id} (${command?.status || "PENDING"}). Aguarde a confirmacao do ESP32.`,
+      });
+      await loadAll();
+    } catch (err) {
+      setMotorFeedback({
+        type: "error",
+        text: err instanceof ApiError ? err.message : "Erro ao enviar comando de inicio do motor.",
+      });
+    } finally {
+      setMotorSubmitting(false);
+    }
+  };
+
+  const opAtual = processo?.ordem;
+  const velocidadeAtual = Number(opAtual?.motor_velocidade);
+  const podeIniciarProcesso = Boolean(
+    opAtual &&
+      opAtual.motor_passos_por_volta &&
+      Number.isFinite(velocidadeAtual) &&
+      velocidadeAtual > 0 &&
+      opAtual.status !== "CONCLUIDA" &&
+      opAtual.status !== "CANCELADA"
+  );
 
   return (
     <div>
@@ -270,8 +340,23 @@ export function ProcessoPage(): React.ReactElement {
                 {processo && <StatusBadge value={processo.estado} />}
                 <button
                   type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={handleStartProcess}
+                  disabled={motorSubmitting || !podeIniciarProcesso}
+                  title={
+                    podeIniciarProcesso
+                      ? "Iniciar o processo e enviar os parametros da OP ao motor"
+                      : "Identifique uma OP ativa com passos por volta e velocidade configurados"
+                  }
+                >
+                  <Play size={13} strokeWidth={2} />
+                  {motorSubmitting ? "Enviando..." : "Iniciar Processo"}
+                </button>
+                <button
+                  type="button"
                   className="btn btn-danger btn-sm"
                   onClick={handleStopMotor}
+                  disabled={motorSubmitting}
                 >
                   <Square size={13} strokeWidth={2} />
                   Parar Motor
@@ -279,6 +364,22 @@ export function ProcessoPage(): React.ReactElement {
               </div>
             </div>
             <div className="panel-body">
+              <div className="alert alert-info" style={{ marginBottom: 12 }}>
+                <span>
+                  Iniciar Processo envia os parametros da OP ao ESP32. O giro fisico depende de
+                  MOTOR_PHYSICAL_ENABLED estar habilitado no firmware e do hardware ter sido
+                  validado em bancada.
+                </span>
+              </div>
+              {motorFeedback && (
+                <div
+                  className={`alert ${motorFeedback.type === "success" ? "alert-success" : "alert-error"}`}
+                  role="status"
+                  style={{ marginBottom: 12 }}
+                >
+                  <span>{motorFeedback.text}</span>
+                </div>
+              )}
               {!processo || processo.estado === "AGUARDANDO_LEITURA" ? (
                 <div className="empty-state" style={{ padding: "12px 0" }}>
                   Nenhuma leitura RFID recente. O sistema aguarda apresentacao de uma tag ao leitor
